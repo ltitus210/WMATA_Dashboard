@@ -82,7 +82,7 @@ def _matches(entry: dict, item: dict) -> bool:
     destination = str(item.get("TripHeadsign", item.get("DirectionText", item.get("DestinationName", ""))))
     return (not entry.get("route") or route == entry["route"]) and \
            (not entry.get("direction") or direction == entry["direction"]) and \
-           (not entry.get("destination") or normalize_text(entry["destination"]) in normalize_text(destination))
+           (not entry.get("destination") or normalize_headsign(entry["destination"]) in normalize_headsign(destination))
 
 
 def _matches_rail(entry: dict, train: dict) -> bool:
@@ -125,10 +125,25 @@ def merge_bus(entry: dict, profile: dict, predictions: list[dict], schedules: li
             continue
         trip_id, vehicle_id = str(p.get("TripID", "")), str(p.get("VehicleID", ""))
         position = pos_by_trip.get(trip_id) or pos_by_vehicle.get(vehicle_id)
+        if "ArrivalEpoch" in p and position:
+            if (position.get("RouteID") == p.get("RouteID") and
+                    str(position.get("DirectionNum")) == str(p.get("DirectionNum"))):
+                trip_id = str(position.get("TripID") or trip_id)
+                if trip_id in passed_trip_ids:
+                    continue
+            else:
+                position = None
         gps_at = parse_wmata_time(position.get("DateTime")) if position else None
         gps_age = int((now - gps_at).total_seconds()) if gps_at else cache_age
         state = "stale" if gps_age > int(profile.get("stale_threshold", 120)) else "live"
         minutes = max(0.0, float(p.get("Minutes", 0)))
+        if "ArrivalEpoch" in p:
+            remaining = p["ArrivalEpoch"] - now.timestamp()
+            if remaining < -30:
+                continue
+            minutes = max(0, round(remaining / 60))
+            if cache_age > int(profile.get("stale_threshold", 120)):
+                state = "stale"
         live.append({"route": p.get("RouteID", ""), "direction": str(p.get("DirectionNum", "")),
                      "destination": p.get("DirectionText", entry.get("destination", "")), "minutes": minutes,
                      "state": state, "trip_id": trip_id, "vehicle_id": vehicle_id,

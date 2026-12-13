@@ -69,13 +69,20 @@ class PollingManager:
         now_local = datetime.now(EASTERN)
         service_dates = schedule_service_dates(now_local)
         predictions_by_stop: dict[str, list[dict]] = {}
-        for stop_id in sorted({e["location_id"] for e in bus_entries}):
+        stop_ids = {e["location_id"] for e in bus_entries}
+        try:
+            self.client.refresh_predictions(stop_ids, force)
+        except WMATAError:
+            pass
+        for stop_id in sorted(stop_ids):
             try:
-                prediction_cache = self.client.predictions(stop_id, force)
+                prediction_cache = self.db.get_cache("predictions", stop_id)
+                if not prediction_cache or prediction_cache["last_error"]:
+                    raise WMATAError("No current predictions")
                 payload = prediction_cache["payload"]
                 predictions_by_stop[stop_id] = payload.get("Predictions", []) if isinstance(payload, dict) else []
             except WMATAError:
-                predictions_by_stop[stop_id] = []
+                pass
             for service_date in sorted(service_dates):
                 try:
                     self.client.stop_schedule(stop_id, service_date, force)
@@ -92,6 +99,8 @@ class PollingManager:
                 positions_by_route[route] = []
 
         for stop_id in sorted({e["location_id"] for e in bus_entries}):
+            if stop_id not in predictions_by_stop:
+                continue
             predictions = predictions_by_stop.get(stop_id, [])
             for route in sorted({e["route"] for e in bus_entries
                                  if e["location_id"] == stop_id and e["route"]}):
@@ -99,10 +108,12 @@ class PollingManager:
                 stop = stops_by_id.get(stop_id)
                 if not stop:
                     continue
-                prediction_keys = {(str(p.get("TripID", "")), str(p.get("VehicleID", ""))): p for p in predictions}
+                prediction_keys = {str(p["VehicleID"]): p for p in predictions
+                                   if p.get("VehicleID") and p["RouteID"] == route}
                 for position in positions:
-                    key = (str(position.get("TripID", "")), str(position.get("VehicleID", "")))
-                    pred = prediction_keys.get(key)
+                    pred = prediction_keys.get(str(position.get("VehicleID", "")))
+                    if pred and str(pred["DirectionNum"]) != str(position.get("DirectionNum", "")):
+                        pred = None
                     if str(position.get("RouteID", "")) == route:
                         self.tracker.observe(stop, position, pred.get("Minutes") if pred else None, pred is not None)
         for code in sorted({e["location_id"] for e in rail_entries}):

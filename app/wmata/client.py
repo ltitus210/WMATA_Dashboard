@@ -4,6 +4,9 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 import logging
 import threading
+from zipfile import BadZipFile
+from google.protobuf.message import DecodeError
+from .bus_gtfs import trip_catalog, stop_predictions
 import time
 from typing import Any, Callable
 
@@ -27,7 +30,6 @@ class WMATAClient:
         "routes": ("/Bus.svc/json/jRoutes", "Routes", 86400),
         "stop_schedule": ("/Bus.svc/json/jStopSchedule", "StopSchedules", 21600),
         "route_details": ("/Bus.svc/json/jRouteDetails", None, 43200),
-        "predictions": ("/NextBusService.svc/json/jPredictions", None, 30),
         "positions": ("/Bus.svc/json/jBusPositions", "BusPositions", 30),
         "stations": ("/Rail.svc/json/jStations", "Stations", 86400),
         "rail_predictions": ("/StationPrediction.svc/json/GetPrediction/{codes}", "Trains", 20),
@@ -46,6 +48,9 @@ class WMATAClient:
         self._request_lock = threading.Lock()
         self._next_request_at = 0.0
         self._rate_limit_until = 0.0
+        self._bus_lock = threading.Lock()
+        self._trips = {}
+        self._catalog_until = 0.0
 
     def _wait_for_request_slot(self) -> None:
         """Serialize and pace request starts across polling and admin threads."""
@@ -153,7 +158,41 @@ class WMATAClient:
         return self.fetch("stations", "all", force=force)
 
     def predictions(self, stop_id: str, force: bool = False) -> dict:
-        return self.fetch("predictions", stop_id, {"StopID": stop_id}, force)
+        self.refresh_predictions({stop_id}, force)
+        cached = self.db.get_cache("predictions", stop_id)
+        if not cached or cached["last_error"]:
+            raise WMATAError(cached["last_error"] if cached else "Bus predictions unavailable")
+        return cached
+
+    def refresh_predictions(self, stop_ids, force=False):
+        if not stop_ids:
+            return
+        url = self.BASE + "/gtfs/bus-gtfsrt-tripupdates.pb"
+        headers = {"api_key": self.api_key}
+        with self._bus_lock:
+            if not force and all((c := self.db.get_cache("predictions", key)) and
+                                 c["source"] == url and not c["expired"] for key in stop_ids):
+                return
+            try:
+                if not self.api_key:
+                    raise ValueError("WMATA_API_KEY is not configured")
+                if self._clock() >= self._catalog_until:
+                    static = self._get(self.BASE + "/gtfs/bus-gtfs-static.zip",
+                                       headers=headers, timeout=(4, 60))
+                    static.raise_for_status()
+                    self._trips = trip_catalog(static.content)
+                    self._catalog_until = self._clock() + 21600
+                response = self._get(url, headers=headers, timeout=(4, 12))
+                response.raise_for_status()
+                rows = stop_predictions(response.content, self._trips)
+            except (requests.RequestException, ValueError, KeyError, BadZipFile, DecodeError) as exc:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                for key in stop_ids:
+                    self.db.cache_error("predictions", key, str(exc), status)
+                LOG.warning("WMATA bus Trip Updates refresh failed: %s", exc)
+                raise WMATAError(str(exc), status) from exc
+            for key in stop_ids:
+                self.db.put_cache("predictions", key, {"Predictions": rows.get(key, [])}, 20, url)
 
     def stop_schedule(self, stop_id: str, date: str, force: bool = False) -> dict:
         return self.fetch("stop_schedule", f"{stop_id}:{date}", {"StopID": stop_id, "Date": date}, force)

@@ -117,8 +117,8 @@ def test_requests_are_paced_across_cache_keys(tmp_path):
     client = WMATAClient("test-key", db, session, min_request_interval=0.25,
                          clock=clock, sleep=clock.sleep)
 
-    client.predictions("1001")
-    client.predictions("1002")
+    client.positions("D40")
+    client.positions("D44")
 
     assert len(session.calls) == 2
     assert clock.sleeps == [0.25]
@@ -135,7 +135,7 @@ def test_rate_limit_honors_retry_after_and_retries_once(tmp_path):
     client = WMATAClient("test-key", db, session, min_request_interval=0.25,
                          clock=clock, sleep=clock.sleep)
 
-    result = client.predictions("1001")
+    result = client.positions("D40")
 
     assert result["http_status"] == 200
     assert len(session.calls) == 2

@@ -30,6 +30,9 @@ class PollingDatabase:
     def set_meta(self, key, value):
         self.meta[key] = value
 
+    def get_cache(self, category, key):
+        return None
+
 
 class ResilientClient:
     def __init__(self):
@@ -45,10 +48,9 @@ class ResilientClient:
             {"StopID": "1002", "Lat": 0, "Lon": 0},
         ]}
 
-    def predictions(self, stop_id, force=False):
-        if stop_id == "1001":
-            raise WMATAError("rate limited", 429)
-        return {"payload": {"Predictions": []}}
+    def refresh_predictions(self, stop_ids, force=False):
+        assert stop_ids == {"1001", "1002"}
+        raise WMATAError("rate limited", 429)
 
     def stop_schedule(self, stop_id, service_date, force=False):
         self.schedule_calls.append((stop_id, service_date, force))

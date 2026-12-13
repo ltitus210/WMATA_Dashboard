@@ -68,6 +68,8 @@ def dashboard_state(slug: str) -> dict:
         arrivals, last = [], None
         if entry["mode"] == "bus":
             pc = db().get_cache("predictions", entry["location_id"])
+            if pc and "NextBusService" in pc["source"]:
+                pc = None
             pos = db().get_cache("positions", entry["route"]) if entry["route"] else None
             predictions = pc["payload"].get("Predictions", []) if pc and isinstance(pc["payload"], dict) else []
             missing_live_cache = missing_live_cache or pc is None

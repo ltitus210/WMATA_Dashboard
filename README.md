@@ -57,7 +57,7 @@ algorithm, midnight handling, and known WMATA limitations are in
 The source flow is:
 
 ```text
-WMATA JSON + optional GTFS-RT
+WMATA JSON + GTFS static and realtime
           ↓
   WMATAClient (bounded HTTP)
           ↓
@@ -70,8 +70,10 @@ WMATA JSON + optional GTFS-RT
 
 WMATA's official developer resources confirm that static GTFS provides official
 schedule data and GTFS-RT contains arrival predictions, vehicle positions,
-advisories, and crowding. The legacy bus prediction response supplies Minutes,
-RouteID, DirectionNum/Text, TripID, and VehicleID; the bus-position response is
+advisories, and crowding. The poller shares one Metrobus Trip Updates snapshot
+across configured stops and reads headsigns from the static bus trip catalog.
+The dashboard calculates remaining minutes from the predicted arrival timestamp.
+Vehicle ID, route, and direction link these trips to the JSON position feed, which is
 the source for GPS coordinates and `DateTime`. No explicit bus-at-stop event or
 historical position endpoint exists, so the app records its own short history.
 
